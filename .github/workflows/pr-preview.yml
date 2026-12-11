@@ -29,6 +29,10 @@ on:
         description: Path to the Dockerfile, relative to the repo root
         type: string
         default: Dockerfile
+      build-args:
+        description: Docker build args, one KEY=value per line (for example a lighter stage for previews)
+        type: string
+        default: ''
 
 jobs:
   image:
@@ -64,6 +68,7 @@ jobs:
           platforms: linux/amd64 # the homelab node is amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: ${{ inputs.build-args }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Comment the preview URL
