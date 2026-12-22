@@ -15,12 +15,19 @@
 #         contents: read
 #         packages: write
 #         pull-requests: write
+#       # Optional: build on the homelab's own runners instead of GitHub's.
+#       with:
+#         runner: homelab-<repo>
 #
 name: pr-preview
 
 on:
   workflow_call:
     inputs:
+      runner:
+        description: Runner label, for example homelab-<repo> to use the homelab's own runners
+        type: string
+        default: ubuntu-latest
       context:
         description: Docker build context
         type: string
@@ -38,7 +45,7 @@ jobs:
   image:
     # Forks get a read-only token and cannot push to GHCR.
     if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     permissions:
       contents: read
       packages: write
@@ -71,22 +78,20 @@ jobs:
           build-args: ${{ inputs.build-args }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # github-script, not `gh`: the homelab runner image does not ship the GitHub CLI.
       - name: Comment the preview URL
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          REPO_NAME: ${{ github.event.repository.name }}
-        run: |
-          # Same host the ApplicationSet builds: lowercase, . and _ to -, at most 40 chars.
-          slug=$(printf '%s' "$REPO_NAME" | tr 'A-Z._' 'a-z--' | cut -c1-40)
-          url="https://${slug}-pr-${PR}.brunocabado.com"
-          body=$(printf '<!-- homelab-preview -->\n🔎 **Preview:** %s (LAN / tailnet only)\n\nImage `pr-%s`, ArgoCD picks it up within ~3 minutes.' "$url" "${SHA:0:7}")
-          id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
-            --jq '.[] | select(.body | startswith("<!-- homelab-preview -->")) | .id' | head -1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -f body="$body" > /dev/null
-          else
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$body"
-          fi
-          echo "Preview: $url" >> "$GITHUB_STEP_SUMMARY"
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- homelab-preview -->';
+            const sha = context.payload.pull_request.head.sha;
+            // Same host the ApplicationSet builds: lowercase, . and _ to -, at most 40 chars.
+            const slug = context.repo.repo.toLowerCase().replace(/[._]/g, '-').slice(0, 40);
+            const url = `https://${slug}-pr-${context.issue.number}.brunocabado.com`;
+            const body = `${marker}\n🔎 **Preview:** ${url} (LAN / tailnet only)\n\nImage \`pr-${sha.slice(0, 7)}\`, ArgoCD picks it up within ~3 minutes.`;
+            const issue = { ...context.repo, issue_number: context.issue.number };
+            const comments = await github.paginate(github.rest.issues.listComments, issue);
+            const previous = comments.find(c => c.body.startsWith(marker));
+            if (previous) await github.rest.issues.updateComment({ ...context.repo, comment_id: previous.id, body });
+            else await github.rest.issues.createComment({ ...issue, body });
+            await core.summary.addRaw(`Preview: ${url}`).write();
