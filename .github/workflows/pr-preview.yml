@@ -15,9 +15,9 @@
 #         contents: read
 #         packages: write
 #         pull-requests: write
-#       # Optional: build on the homelab's own runners instead of GitHub's.
+#       # Optional: run where the CI balancer says (homelab-gitops, apps/ci-balancer).
 #       with:
-#         runner: homelab-<repo>
+#         runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 #
 name: pr-preview
 
@@ -25,7 +25,7 @@ on:
   workflow_call:
     inputs:
       runner:
-        description: Runner label, for example homelab-<repo> to use the homelab's own runners
+        description: Runner label, for example vars.CI_RUNNER to run where the homelab's CI balancer says
         type: string
         default: ubuntu-latest
       context:
